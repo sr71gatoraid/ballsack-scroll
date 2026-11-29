@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Build against KWin 6.8, which added an argument to
+  `InputDevice::pointerAxisChanged`; the signature is chosen at configure time.
+- Keep scrolling when pointer focus moves between surfaces of the same window
+  (embedded video, web views and other subsurfaces) instead of cancelling.
+- Allow scrolling inside scrollable popups and Plasma applet popups such as the
+  launcher and clipboard; menus, tooltips and notifications stay excluded.
+- Never start a session when no surface has pointer focus.
+- Report the real project version in the effect's debug output.
+- `local-install.sh` rebuilds from scratch after KWin upgrades and uses all CPU
+  cores; `local-disable.sh` finds qdbus under its Fedora and other names.
+- CI also builds and tests on Fedora to catch KWin API changes early.
+
 ## 0.1.1
 
 - Rename the project, package, and desktop effect to Ballsack Scroll.

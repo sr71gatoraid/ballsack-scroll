@@ -49,7 +49,16 @@ set_property(TARGET ballsackscroll APPEND PROPERTY AUTOGEN_TARGET_DEPENDS
 
 target_compile_definitions(ballsackscroll PRIVATE
     -DTRANSLATION_DOMAIN=\"kwin_autoscroll\"
+    -DAUTOSCROLL_VERSION_STRING=\"${PROJECT_VERSION}\"
 )
+
+# KWin 6.8 (development series 6.7.80+) added a `bool autoscroll` argument to
+# InputDevice::pointerAxisChanged. Select the matching signature at build time.
+if(KWin_VERSION VERSION_GREATER_EQUAL "6.7.80")
+    target_compile_definitions(ballsackscroll PRIVATE
+        AUTOSCROLL_KWIN_AXIS_HAS_AUTOSCROLL_FLAG
+    )
+endif()
 
 if(KWin_VERSION VERSION_LESS "6.7.0")
     target_compile_definitions(ballsackscroll PRIVATE

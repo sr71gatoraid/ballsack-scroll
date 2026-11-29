@@ -13,7 +13,7 @@ I like poop i like poop this is made by AI i have no idea what i am doing this i
 ## Compatibility
 
 The first public preview targets KWin **6.7.5 or newer** and is tested on Arch
-Linux with KWin 6.7.5 and Qt 6.12. Native Wayland applications work best.
+Linux with KWin 6.7.5 and Qt 6.12, and on Fedora 45 with KWin 6.8.3. Native Wayland applications work best.
 XWayland compatibility is best effort. GNOME, other compositors, and Plasma X11
 are not supported. New KWin releases may require source changes.
 
@@ -65,7 +65,18 @@ change mouse, clipboard, or primary-selection settings automatically.
 Install a C++20 compiler, CMake, Ninja, Extra CMake Modules, Qt 6 development
 packages (Core, DBus, Gui, Svg, Widgets, Test), KDE Frameworks 6 development
 packages (Config, ConfigWidgets, CoreAddons, I18n, KCMUtils, WidgetsAddons),
-KWin development headers, and Vulkan headers. Package names vary by distribution.
+KWin development headers, Vulkan headers, and libepoxy headers. Package names
+vary by distribution. On Fedora:
+
+```sh
+sudo dnf install gcc-c++ cmake ninja-build extra-cmake-modules \
+  qt6-qtbase-devel qt6-qtsvg-devel kf6-kconfig-devel kf6-kconfigwidgets-devel \
+  kf6-kcoreaddons-devel kf6-ki18n-devel kf6-kcmutils-devel \
+  kf6-kwidgetsaddons-devel kwin-devel vulkan-headers libepoxy-devel
+```
+
+`scripts/local-install.sh` builds, tests and installs in one step, and rebuilds
+from scratch automatically when the installed KWin has changed.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=ON

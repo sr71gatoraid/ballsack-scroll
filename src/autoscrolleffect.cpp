@@ -26,6 +26,25 @@
 #include <QScopedValueRollback>
 
 namespace AutoScroll {
+namespace {
+void emitAxis(AutoScrollInputDevice *device, KWin::PointerAxis axis,
+              qreal delta, std::chrono::microseconds timestamp) {
+  Q_EMIT device->pointerAxisChanged(axis, delta, 0,
+                                    KWin::PointerAxisSource::Continuous,
+                                    /*inverted=*/false,
+#ifdef AUTOSCROLL_KWIN_AXIS_HAS_AUTOSCROLL_FLAG
+                                    /*autoscroll=*/false,
+#endif
+                                    timestamp, device);
+}
+
+// Pointer focus may legitimately move between a window's own surfaces (for
+// example an embedded video or web view subsurface). Treat any surface that
+// belongs to the same main surface as still being the scroll target.
+KWin::SurfaceInterface *mainSurfaceOf(KWin::SurfaceInterface *surface) {
+  return surface ? surface->mainSurface() : nullptr;
+}
+} // namespace
 
 AutoScrollInputFilter::AutoScrollInputFilter(AutoScrollEffect *effect)
     : KWin::InputEventFilter(KWin::InputFilterOrder::Effects),
@@ -105,7 +124,8 @@ QString AutoScrollEffect::debug(const QString &) const {
   const QPointF visiblePointer = KWin::Cursors::self()->mouse()->pos();
   const QPointF clientPointer = KWin::waylandServer()->seat()->pointerPos();
   return QString::fromUtf8(QJsonDocument(QJsonObject{
-      {QStringLiteral("revision"), QStringLiteral("ballsack-scroll-0.1.1")},
+      {QStringLiteral("revision"),
+       QStringLiteral("ballsack-scroll-" AUTOSCROLL_VERSION_STRING)},
       {QStringLiteral("active"), m_session.isActive()},
       {QStringLiteral("glyphSize"), m_visual->logicalSize()},
       {QStringLiteral("pointerX"), pointer.x()},
@@ -298,19 +318,23 @@ ActivationMode AutoScrollEffect::configuredActivationMode() const {
 }
 
 bool AutoScrollEffect::canActivate(KWin::Window *window) const {
+  // Only exclude surfaces where a middle-button hold cannot mean "scroll this
+  // content". Scrollable popups (combo-box lists, pickers, Plasma applet
+  // popups such as the launcher or clipboard) are allowed; menus and
+  // transient overlays are not.
   const bool excludedSurface =
       window &&
       (window->isDeleted() || window->isDesktop() || window->isDock() ||
        window->isInternal() || window->isLockScreen() ||
        window->isLockScreenOverlay() || window->isInputMethod() ||
-       window->isOutline() || window->isPopupWindow() || window->isMenu() ||
-       window->isDropdownMenu() || window->isPopupMenu() ||
-       window->isTooltip() || window->isNotification() ||
-       window->isCriticalNotification() || window->isAppletPopup() ||
+       window->isOutline() || window->isMenu() || window->isDropdownMenu() ||
+       window->isPopupMenu() || window->isTooltip() ||
+       window->isNotification() || window->isCriticalNotification() ||
        window->isOnScreenDisplay());
 
   return AutoScroll::canActivate({
-      .hasWindow = window != nullptr,
+      .hasWindow = window != nullptr &&
+                   KWin::waylandServer()->seat()->focusedPointerSurface(),
       .clientWindow = window && window->isClient(),
       .excludedSurface = excludedSurface,
       .screenLocked = KWin::effects->isScreenLocked(),
@@ -330,12 +354,34 @@ bool AutoScrollEffect::isWindowExcluded(KWin::Window *window) const {
                                m_excludedApplications);
 }
 
-bool AutoScrollEffect::isStillOnTarget() const {
-  return m_targetWindow && !m_targetWindow->isDeleted() &&
-         !m_targetWindow->isMinimized() && !m_targetWindow->isHidden() &&
-         m_targetWindow->isOnCurrentDesktop() &&
-         m_targetWindow->isOnCurrentActivity() && m_targetSurface &&
-         KWin::waylandServer()->seat()->focusedPointerSurface() == m_targetSurface;
+bool AutoScrollEffect::isStillOnTarget() {
+  if (!m_targetWindow || m_targetWindow->isDeleted() ||
+      m_targetWindow->isMinimized() || m_targetWindow->isHidden() ||
+      !m_targetWindow->isOnCurrentDesktop() ||
+      !m_targetWindow->isOnCurrentActivity() || !m_targetSurface) {
+    return false;
+  }
+  KWin::SurfaceInterface *focused =
+      KWin::waylandServer()->seat()->focusedPointerSurface();
+  if (focused == m_targetSurface) {
+    return true;
+  }
+  // Follow focus between surfaces of the same client window instead of
+  // cancelling, so apps built from subsurfaces keep scrolling.
+  if (focused && mainSurfaceOf(focused) == mainSurfaceOf(m_targetSurface)) {
+    m_targetSurface = focused;
+    return true;
+  }
+  return false;
+}
+
+bool AutoScrollEffect::targetHasPointerFocus() const {
+  if (!m_targetSurface) {
+    return false;
+  }
+  KWin::SurfaceInterface *focused =
+      KWin::waylandServer()->seat()->focusedPointerSurface();
+  return focused && mainSurfaceOf(focused) == mainSurfaceOf(m_targetSurface);
 }
 
 void AutoScrollEffect::activate(KWin::Window *window, const QPointF &position,
@@ -448,7 +494,7 @@ void AutoScrollEffect::cancelSession() {
   // Resume normal hover/input at the actual pointer position. There is no
   // cursor warp; only the client's paused motion stream needs catching up.
   auto *seat = KWin::waylandServer()->seat();
-  if (wasActive && m_targetSurface && seat->focusedPointerSurface() == m_targetSurface) {
+  if (wasActive && targetHasPointerFocus()) {
     seat->setTimestamp(currentTimestamp());
     seat->notifyPointerMotion(KWin::input()->globalPointer());
     seat->notifyPointerFrame();
@@ -490,7 +536,7 @@ void AutoScrollEffect::emitFrame(const ScrollFrame &frame) {
   if (!frame.horizontalActive && !frame.verticalActive &&
       (frame.horizontalStopped || frame.verticalStopped)) {
     auto *seat = KWin::waylandServer()->seat();
-    if (m_targetSurface && seat->focusedPointerSurface() == m_targetSurface) {
+    if (targetHasPointerFocus()) {
       seat->setTimestamp(timestamp);
       if (frame.horizontalStopped)
         seat->notifyPointerAxis(Qt::Horizontal, 0.0, 0,
@@ -504,19 +550,13 @@ void AutoScrollEffect::emitFrame(const ScrollFrame &frame) {
   }
 
   if (frame.horizontalActive || frame.horizontalStopped) {
-    Q_EMIT m_inputDevice->pointerAxisChanged(
-        KWin::PointerAxis::Horizontal,
-        frame.horizontalActive ? frame.horizontalDelta : 0.0, 0,
-        KWin::PointerAxisSource::Continuous, false, timestamp,
-        m_inputDevice.get());
+    emitAxis(m_inputDevice.get(), KWin::PointerAxis::Horizontal,
+             frame.horizontalActive ? frame.horizontalDelta : 0.0, timestamp);
     emitted = true;
   }
   if (frame.verticalActive || frame.verticalStopped) {
-    Q_EMIT m_inputDevice->pointerAxisChanged(
-        KWin::PointerAxis::Vertical,
-        frame.verticalActive ? frame.verticalDelta : 0.0, 0,
-        KWin::PointerAxisSource::Continuous, false, timestamp,
-        m_inputDevice.get());
+    emitAxis(m_inputDevice.get(), KWin::PointerAxis::Vertical,
+             frame.verticalActive ? frame.verticalDelta : 0.0, timestamp);
     emitted = true;
   }
   if (emitted) {

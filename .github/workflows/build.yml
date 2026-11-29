@@ -1,4 +1,4 @@
-name: Arch package
+name: Build
 on:
   push:
   pull_request:
@@ -31,3 +31,22 @@ jobs:
             makepkg --cleanbuild --noconfirm
             namcap PKGBUILD "$PKGDEST"/ballsack-scroll-*.pkg.tar.zst
           '
+  fedora:
+    # Second distribution with its own KWin release cadence, so KWin API
+    # changes (e.g. the 6.8 pointerAxisChanged signature) break CI early.
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - name: Install build dependencies
+        run: >-
+          dnf install -y git gcc-c++ cmake ninja-build extra-cmake-modules
+          qt6-qtbase-devel qt6-qtsvg-devel kf6-kconfig-devel
+          kf6-kconfigwidgets-devel kf6-kcoreaddons-devel kf6-ki18n-devel
+          kf6-kcmutils-devel kf6-kwidgetsaddons-devel kwin-devel
+          vulkan-headers libepoxy-devel
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and test
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON
+          cmake --build build
+          ctest --test-dir build --output-on-failure
