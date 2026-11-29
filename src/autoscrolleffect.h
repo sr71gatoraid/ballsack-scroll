@@ -69,7 +69,8 @@ private:
   ActivationMode configuredActivationMode() const;
   bool canActivate(KWin::Window *window) const;
   bool isWindowExcluded(KWin::Window *window) const;
-  bool isStillOnTarget() const;
+  bool isStillOnTarget();
+  bool targetHasPointerFocus() const;
   void activate(KWin::Window *window, const QPointF &position,
                 Qt::KeyboardModifier activationModifier,
                 ActivationMode activationMode);
